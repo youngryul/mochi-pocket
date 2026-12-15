@@ -1,0 +1,80 @@
+name: Release
+
+# Push a tag like v0.1.0 to build macOS (universal) + Windows installers
+# and attach them to a draft GitHub Release. Publish the draft by hand.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            args: --target universal-apple-darwin
+            rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
+          - platform: windows-latest
+            args: ""
+            rust-targets: ""
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust-targets }}
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - run: npm ci
+
+      - run: npm test
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # 기기 연동(Supabase) 설정. 레포 Secrets에 없으면 이 기기에만 저장하는 앱으로 빌드돼요.
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: "Mochi Pocket ${{ github.ref_name }}"
+          releaseBody: |
+            아래에서 운영체제에 맞는 설치 파일을 받으세요.
+
+            **Windows:** `MochiPocket-windows-setup.exe` 를 실행하세요. SmartScreen 이 뜨면 "추가 정보" → "실행"을 누르세요.
+            **macOS:** `MochiPocket-macos.dmg` 를 열어 앱을 응용 프로그램 폴더로 끌어 놓으세요. 손상되었거나 확인되지 않은 개발자라고 나오면 앱을 오른쪽 클릭 → 열기를 누르거나 `xattr -cr "/Applications/Mochi Pocket.app"` 을 실행하세요.
+          releaseDraft: true
+          prerelease: false
+          args: ${{ matrix.args }}
+
+      # 버전과 상관없이 같은 주소로 받을 수 있게 이름이 고정된 설치 파일을 하나 더 올린다:
+      #   releases/latest/download/MochiPocket-windows-setup.exe
+      #   releases/latest/download/MochiPocket-macos.dmg
+      - name: Upload fixed-name installer
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            src=$(ls src-tauri/target/release/bundle/nsis/*-setup.exe | head -n 1)
+            dest="MochiPocket-windows-setup.exe"
+          else
+            src=$(ls src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg | head -n 1)
+            dest="MochiPocket-macos.dmg"
+          fi
+          cp "$src" "$dest"
+          gh release upload "${{ github.ref_name }}" "$dest" --clobber --repo "${{ github.repository }}"

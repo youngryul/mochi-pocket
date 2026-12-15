@@ -65,6 +65,18 @@ Supabase 설정이 없으면 지금처럼 이 기기에만 저장돼요.
 - 두 기기를 동시에 켜 두고 거의 같은 순간에 돌보면 한쪽 행동이 사라질 수 있어요. 한 번에 한 기기에서 돌보는 게 좋아요.
 - Supabase 기본 메일 발송은 시간당 횟수 제한이 있어요. 실제로 배포한다면 SMTP를 따로 연결하세요.
 
+## 배포 (GitHub Releases)
+
+`v`로 시작하는 태그를 푸시하면 GitHub Actions(`.github/workflows/release.yml`)가 macOS(유니버설)와 Windows 설치 파일을 빌드해 **초안(draft) 릴리스**에 올려요.
+
+1. `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml`의 버전을 올려요.
+2. 커밋한 뒤 `git tag vX.Y.Z && git push origin main --tags`.
+3. 워크플로가 끝나면 GitHub의 Releases에서 초안을 확인하고 **Publish release**를 눌러요.
+
+- 설치 파일은 이름이 고정된 사본도 올라가서 `releases/latest/download/MochiPocket-windows-setup.exe`, `.../MochiPocket-macos.dmg`로 항상 최신 버전을 받을 수 있어요(Publish 이후).
+- 기기 연동을 켠 채로 빌드하려면 레포 Settings → Secrets and variables → Actions에 `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`를 넣어요. 없으면 이 기기에만 저장하는 앱으로 빌드돼요.
+- 코드 서명은 하지 않아서 처음 실행할 때 Windows SmartScreen이나 macOS Gatekeeper 경고가 떠요.
+
 ## 구조
 
 ```
