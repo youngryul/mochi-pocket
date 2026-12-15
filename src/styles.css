@@ -264,3 +264,133 @@ body.browser #root {
   border: 1px solid #5893d2;
   border-radius: 7px 7px 9px 9px;
 }
+
+/* ---------- device sync sheet ---------- */
+.stage {
+  position: relative;
+}
+.sync-backdrop {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(43, 45, 74, 0.18);
+  border-radius: 40px;
+}
+.sync-card {
+  width: 236px;
+  padding: 10px 12px 12px;
+  background: #fffdf7;
+  border: 2px solid var(--ink);
+  border-radius: 10px;
+  box-shadow: 0 4px 0 rgba(43, 45, 74, 0.25);
+  font-size: 12px;
+  line-height: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sync-card p {
+  margin: 0;
+}
+.sync-card form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.sync-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-weight: 700;
+  color: var(--blue);
+  border-bottom: 2px dotted #c9d9ea;
+  padding-bottom: 4px;
+}
+.sync-card button,
+.sync-card input,
+.sync-open {
+  font: inherit;
+  color: var(--ink);
+}
+.sync-card input {
+  padding: 5px 7px;
+  border: 2px solid #b9d9f2;
+  border-radius: 6px;
+  background: #fff;
+  user-select: text;
+  -webkit-user-select: text;
+  outline: none;
+}
+.sync-card input:focus {
+  border-color: var(--blue);
+}
+.sync-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.sync-card button,
+.sync-open {
+  padding: 4px 9px;
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  background: #d8ecfa;
+  cursor: pointer;
+}
+.sync-card button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.sync-card button.ghost {
+  background: transparent;
+  border-color: #b9c3d6;
+}
+.sync-card button.close {
+  padding: 0 6px;
+  border: none;
+  background: transparent;
+  font-size: 16px;
+}
+.sync-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.sync-row span {
+  color: #6c7290;
+}
+.sync-row b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sync-dot::before {
+  content: "● ";
+  color: #b9c3d6;
+}
+.sync-dot.synced::before {
+  color: #5bbf7a;
+}
+.sync-dot.syncing::before,
+.sync-dot.connecting::before {
+  color: #f2b94b;
+}
+.sync-dot.error::before {
+  color: #e2606b;
+}
+.sync-note {
+  font-size: 11px;
+  color: #6c7290;
+}
+.sync-error {
+  color: #d14b57;
+  font-size: 11px;
+}
+.sync-open {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 12px;
+}

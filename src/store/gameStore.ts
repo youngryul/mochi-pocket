@@ -60,6 +60,8 @@ interface SaveFile {
 interface GameStore {
   loaded: boolean;
   pet: PetState;
+  /** `lastTick` of the save read from disk at start-up, before catching up (null for a new egg). */
+  diskLastTick: number | null;
   settings: Settings;
 
   view: View;
@@ -83,20 +85,35 @@ interface GameStore {
   patPet(): void;
   trayAction(action: string): void;
   setSize(size: Size): void;
+  /** Replace the pet with the copy from another device (cloud sync). */
+  adoptPet(pet: PetState, message?: string): void;
 }
 
 const say = (text: string, ms = 3600) => ({ bubble: { text, until: Date.now() + ms } });
 
 const nextChatterAt = (now: number) => now + 45_000 + Math.random() * 60_000;
 
+type SaveListener = (pet: PetState) => void;
+const saveListeners = new Set<SaveListener>();
+/** Called after each local save that came from play on this device (used by cloud sync). */
+export function onPetSaved(fn: SaveListener): () => void {
+  saveListeners.add(fn);
+  return () => saveListeners.delete(fn);
+}
+
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
-function scheduleSave(get: () => GameStore, delay = 800) {
+/**
+ * `notify: false` is for saves that only mirror a pet taken from the cloud,
+ * so they aren't sent straight back (two open devices would ping-pong forever).
+ */
+function scheduleSave(get: () => GameStore, delay = 800, notify = true) {
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     const { pet, settings, loaded } = get();
     if (!loaded) return;
     const file: SaveFile = { pet, settings };
     void writeSave(JSON.stringify(file)).catch((e) => console.error("save failed", e));
+    if (notify) saveListeners.forEach((fn) => fn(pet));
   }, delay);
 }
 
@@ -211,6 +228,7 @@ export const useGame = create<GameStore>((set, get) => {
   return {
     loaded: false,
     pet: newEgg(Date.now()),
+    diskLastTick: null,
     settings: { sound: true, size: "normal", seenTutorial: false },
     view: "home",
     menuOpen: false,
@@ -256,7 +274,14 @@ export const useGame = create<GameStore>((set, get) => {
         : away > 60 * 60_000
           ? `보고 싶었어! ${Math.round(away / 3_600_000)}시간 만이야`
           : "또 왔네! 반가워";
-      set({ loaded: true, pet: state, settings, ...firstVisit, ...(greeting ? say(greeting) : {}) });
+      set({
+        loaded: true,
+        pet: state,
+        diskLastTick: pet.lastTick,
+        settings,
+        ...firstVisit,
+        ...(greeting ? say(greeting) : {}),
+      });
       scheduleSave(get, 0);
     },
 
@@ -393,6 +418,16 @@ export const useGame = create<GameStore>((set, get) => {
         return scheduleSave(get, 0);
       }
       if (action.startsWith("size:")) get().setSize(action.slice(5) as Size);
+    },
+
+    adoptPet(remote, message) {
+      if (!isPetState(remote)) return;
+      const now = Date.now();
+      // A gap of several minutes means the other device was closed: use the slower offline pace.
+      const { state } = advance(remote, now, { offline: now - remote.lastTick > 5 * 60_000 });
+      // Views stay as they are: a running mini-game scores against whatever pet is current when it ends.
+      set({ pet: state, ...(message ? say(message, 4000) : {}) });
+      scheduleSave(get, 0, false);
     },
 
     setSize(size) {
