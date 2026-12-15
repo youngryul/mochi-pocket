@@ -2,37 +2,43 @@ import { create } from "zustand";
 import type { PetState } from "@/game/types";
 import {
   cloudConfigured,
-  currentUser,
+  createLinkCode,
+  currentHousehold,
   decideOnConnect,
+  ensureHousehold,
+  ensureSession,
   fetchSave,
+  hasSession,
+  joinWithCode,
+  leaveHousehold,
   loadMeta,
+  memberCount,
   pushSave,
   saveMeta,
-  sendCode,
-  signOut,
-  verifyCode,
   watchSave,
   type RemoteSave,
 } from "@/lib/cloud";
 import { onPetSaved, useGame } from "./gameStore";
 
-export type SyncStatus = "off" | "signedOut" | "connecting" | "syncing" | "synced" | "error";
+export type SyncStatus = "off" | "unlinked" | "connecting" | "syncing" | "synced" | "error";
 
 interface SyncStore {
   status: SyncStatus;
-  email: string | null;
+  /** True once this device shares its pet with a household (even while offline). */
+  linked: boolean;
+  /** How many devices share the pet, when known. */
+  members: number | null;
   lastSyncedAt: number | null;
+  /** The link code made on this device, while it is valid. */
+  code: { text: string; expiresAt: number } | null;
   error: string | null;
   panelOpen: boolean;
-  /** Address the sign-in code was sent to, while waiting for the player to type it. */
-  codeSentTo: string | null;
   busy: boolean;
 
   start(): Promise<void>;
-  requestCode(email: string): Promise<void>;
-  confirmCode(code: string): Promise<void>;
-  cancelCode(): void;
-  logout(): Promise<void>;
+  makeCode(): Promise<void>;
+  join(code: string): Promise<boolean>;
+  unlink(): Promise<void>;
   syncNow(): Promise<void>;
   openPanel(): void;
   closePanel(): void;
@@ -42,7 +48,6 @@ const PUSH_DELAY = 1500;
 const RETRY_EVERY = 60_000;
 
 let meta = loadMeta();
-let user: { id: string; email: string } | null = null;
 let connected = false;
 /** True when this device has changes the cloud hasn't accepted yet. */
 let dirty = false;
@@ -54,19 +59,20 @@ let started = false;
 function friendly(e: unknown): string {
   const msg = e instanceof Error ? e.message : String(e);
   if (/fetch|network|Failed to/i.test(msg)) return "인터넷에 연결되지 않았어요";
-  if (/rate limit|security purposes/i.test(msg)) return "잠시 후에 다시 시도해 주세요";
-  if (/expired|invalid/i.test(msg)) return "코드가 맞지 않거나 만료됐어요";
+  if (/invalid link code/i.test(msg)) return "코드가 맞지 않거나 만료됐어요";
+  if (/anonymous sign-ins are disabled/i.test(msg)) return "Supabase에서 익명 로그인(Anonymous sign-ins)을 켜 주세요";
+  if (/rate limit/i.test(msg)) return "잠시 후에 다시 시도해 주세요";
   return msg;
 }
 
 export const useSync = create<SyncStore>((set, get) => {
-  const remember = (revision: number) => {
-    meta = { ...meta, userId: user?.id ?? null, revision };
+  const remember = (patch: Partial<typeof meta>) => {
+    meta = { ...meta, ...patch };
     saveMeta(meta);
   };
 
   const takeRemote = (remote: RemoteSave, message?: string) => {
-    remember(remote.revision);
+    remember({ revision: remote.revision });
     dirty = false;
     if (pushTimer) clearTimeout(pushTimer);
     useGame.getState().adoptPet(remote.pet, message);
@@ -80,7 +86,7 @@ export const useSync = create<SyncStore>((set, get) => {
     try {
       const r = await pushSave(pet, meta.deviceId, meta.revision);
       if (r.accepted) {
-        remember(r.revision);
+        remember({ revision: r.revision });
         set({ status: "synced", lastSyncedAt: Date.now(), error: null });
       } else {
         // Another device saved first: its pet is the real one now.
@@ -95,12 +101,12 @@ export const useSync = create<SyncStore>((set, get) => {
 
   /** One push at a time; changes made while one is on the way go up right after it. */
   const push = async (): Promise<void> => {
-    if (!user || !connected) return;
+    if (!meta.householdId || !connected) return;
     if (pushing) return pushing;
     pushing = (async () => {
       try {
         do await pushOnce();
-        while (dirty && user && connected);
+        while (dirty && connected);
       } catch {
         /* status already says what went wrong; the retry timer tries again */
       }
@@ -114,46 +120,15 @@ export const useSync = create<SyncStore>((set, get) => {
 
   const schedulePush = () => {
     dirty = true;
-    if (!user) return;
+    if (!meta.householdId) return;
     if (pushTimer) clearTimeout(pushTimer);
     pushTimer = setTimeout(() => void push(), PUSH_DELAY);
   };
 
   const onRemoteChange = (save: RemoteSave) => {
     if (save.revision <= meta.revision) return;
-    if (save.deviceId === meta.deviceId) return remember(save.revision);
+    if (save.deviceId === meta.deviceId) return remember({ revision: save.revision });
     takeRemote(save);
-  };
-
-  /** Agree with the cloud on whose pet to keep, then follow later changes live. */
-  const connect = async (atStartup: boolean) => {
-    if (!user) return;
-    set({ status: "connecting", error: null });
-    try {
-      const remote = await fetchSave();
-      const game = useGame.getState();
-      const decision = decideOnConnect({
-        remote,
-        meta,
-        userId: user.id,
-        localLastTick: atStartup ? (game.diskLastTick ?? game.pet.lastTick) : game.pet.lastTick,
-      });
-      connected = true;
-      stopWatching?.();
-      stopWatching = watchSave(user.id, onRemoteChange);
-
-      if (decision === "useRemote" && remote) {
-        takeRemote(remote, atStartup ? undefined : "다른 기기의 모찌를 데려왔어요!");
-      } else {
-        // Our pet wins: write it on top of the revision we just saw.
-        remember(remote?.revision ?? 0);
-        dirty = true;
-        await push();
-      }
-    } catch (e) {
-      connected = false;
-      set({ status: "error", error: friendly(e) });
-    }
   };
 
   const disconnect = () => {
@@ -163,13 +138,67 @@ export const useSync = create<SyncStore>((set, get) => {
     if (pushTimer) clearTimeout(pushTimer);
   };
 
+  /** Forget the link on this device; its pet stays as it is. */
+  const forgetLink = (error: string | null = null) => {
+    disconnect();
+    remember({ householdId: null, revision: 0 });
+    set({ status: "unlinked", linked: false, members: null, code: null, lastSyncedAt: null, error });
+  };
+
+  const refreshMembers = async () => {
+    if (!meta.householdId) return;
+    try {
+      set({ members: await memberCount(meta.householdId) });
+    } catch {
+      /* only a nicety */
+    }
+  };
+
+  /** Agree with the cloud on whose pet to keep, then follow later changes live. */
+  const connect = async (atStartup: boolean, joinMessage?: string) => {
+    if (!meta.householdId) return;
+    set({ status: "connecting", error: null });
+    try {
+      if (!(await hasSession())) return forgetLink("이 기기의 연동 정보가 사라졌어요. 다시 연결해 주세요");
+      const household = await currentHousehold();
+      if (!household) return forgetLink("다른 기기와의 연동이 끊겼어요");
+      if (household !== meta.householdId) remember({ householdId: household, revision: 0 });
+
+      const remote = await fetchSave(household);
+      const game = useGame.getState();
+      const decision = decideOnConnect({
+        remote,
+        meta,
+        householdId: household,
+        localLastTick: atStartup ? (game.diskLastTick ?? game.pet.lastTick) : game.pet.lastTick,
+      });
+      connected = true;
+      stopWatching?.();
+      stopWatching = watchSave(household, onRemoteChange);
+
+      if (decision === "useRemote" && remote) {
+        takeRemote(remote, joinMessage);
+      } else {
+        // Our pet wins: write it on top of the revision we just saw.
+        remember({ revision: remote?.revision ?? 0 });
+        dirty = true;
+        await push();
+      }
+      void refreshMembers();
+    } catch (e) {
+      connected = false;
+      set({ status: "error", error: friendly(e) });
+    }
+  };
+
   return {
-    status: cloudConfigured ? "signedOut" : "off",
-    email: null,
+    status: cloudConfigured ? "unlinked" : "off",
+    linked: !!meta.householdId,
+    members: null,
     lastSyncedAt: null,
+    code: null,
     error: null,
     panelOpen: false,
-    codeSentTo: null,
     busy: false,
 
     async start() {
@@ -178,30 +207,35 @@ export const useSync = create<SyncStore>((set, get) => {
       onPetSaved(schedulePush);
       // Try again later after a failure (offline, server hiccup).
       setInterval(() => {
-        if (!user) return;
+        if (!meta.householdId) return;
         if (!connected) void connect(false);
         else if (dirty) void push();
       }, RETRY_EVERY);
       window.addEventListener("online", () => {
-        if (user && !connected) void connect(false);
+        if (!meta.householdId) return;
+        if (!connected) void connect(false);
         else if (dirty) void push();
       });
 
-      try {
-        user = await currentUser();
-      } catch {
-        user = null;
-      }
-      if (!user) return set({ status: "signedOut" });
-      set({ email: user.email });
+      if (!meta.householdId) return set({ status: "unlinked", linked: false });
+      set({ linked: true });
       await connect(true);
     },
 
-    async requestCode(email) {
+    async makeCode() {
       set({ busy: true, error: null });
       try {
-        await sendCode(email.trim());
-        set({ codeSentTo: email.trim() });
+        await ensureSession();
+        if (!meta.householdId || !connected) {
+          // Sharing starts with this device's pet: put it in the cloud before handing out a code.
+          const household = await ensureHousehold();
+          if (household !== meta.householdId) remember({ householdId: household, revision: 0 });
+          set({ linked: true });
+          await connect(false);
+          if (!connected) return;
+        }
+        const { code, expiresAt } = await createLinkCode();
+        set({ code: { text: code, expiresAt } });
       } catch (e) {
         set({ error: friendly(e) });
       } finally {
@@ -209,48 +243,50 @@ export const useSync = create<SyncStore>((set, get) => {
       }
     },
 
-    async confirmCode(code) {
-      const email = get().codeSentTo;
-      if (!email) return;
+    async join(code) {
+      if (meta.householdId) {
+        set({ error: "먼저 연동을 해제해 주세요" });
+        return false;
+      }
       set({ busy: true, error: null });
       try {
-        user = await verifyCode(email, code.trim());
-        set({ email: user.email, codeSentTo: null });
-        await connect(false);
+        await ensureSession();
+        const household = await joinWithCode(code);
+        remember({ householdId: household, revision: 0 });
+        set({ linked: true, code: null });
+        await connect(false, "다른 기기의 모찌를 데려왔어요!");
+        return true;
       } catch (e) {
         set({ error: friendly(e) });
+        return false;
       } finally {
         set({ busy: false });
       }
     },
 
-    cancelCode() {
-      set({ codeSentTo: null, error: null });
-    },
-
-    async logout() {
-      set({ busy: true });
-      disconnect();
+    async unlink() {
+      set({ busy: true, error: null });
       try {
-        await signOut();
-      } catch {
-        /* the local session is gone either way */
+        await leaveHousehold();
+        forgetLink();
+      } catch (e) {
+        set({ error: friendly(e) });
+      } finally {
+        set({ busy: false });
       }
-      user = null;
-      meta = { ...meta, userId: null, revision: 0 };
-      saveMeta(meta);
-      set({ busy: false, status: "signedOut", email: null, lastSyncedAt: null, error: null });
     },
 
     async syncNow() {
-      if (!user) return;
+      if (!meta.householdId) return;
       if (!connected) return connect(false);
       dirty = true;
       await push();
+      void refreshMembers();
     },
 
     openPanel() {
       set({ panelOpen: true, error: null });
+      if (get().linked) void refreshMembers();
     },
     closePanel() {
       set({ panelOpen: false, error: null });

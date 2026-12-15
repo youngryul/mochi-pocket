@@ -47,23 +47,31 @@ npm run icons          # 스프라이트로 앱 아이콘·트레이 아이콘 �
 
 ## 기기 연동 (Supabase)
 
-같은 이메일로 로그인한 기기끼리 모찌를 함께 키울 수 있어요. 메뉴 막대의 **기기 연동…**에서 이메일로 받은 6자리 코드로 로그인합니다
-(브라우저 실행 때는 기기 아래 "기기 연동" 버튼).
+로그인 없이 **연동 코드**로 여러 기기에서 같은 모찌를 키울 수 있어요. 메뉴 막대의 **기기 연동…**을 열고
+(브라우저 실행 때는 기기 아래 "기기 연동" 버튼)
+
+1. 지금 모찌가 있는 기기에서 **연동 코드 만들기** → `ABCD-EFGH` 같은 코드가 10분 동안 표시돼요.
+2. 다른 기기에서 **코드 입력하기** → 코드를 넣으면 그 기기도 같은 모찌를 키워요(코드는 한 번만 쓸 수 있어요).
+
 Supabase 설정이 없으면 지금처럼 이 기기에만 저장돼요.
 
-1. [Supabase](https://supabase.com)에서 프로젝트를 만들어요.
-2. SQL Editor에서 `supabase/migrations/20261215000000_pet_saves.sql`을 실행해요(Supabase CLI를 쓰면 `supabase db push`).
-3. **Authentication → Emails → Magic Link** 템플릿에 `{{ .Token }}`을 넣어 코드가 메일로 가게 해요. 예: `<p>모찌 연동 코드: <b>{{ .Token }}</b></p>`
+설정
+
+1. [Supabase](https://supabase.com)에서 프로젝트를 준비해요(다른 앱과 같은 프로젝트를 써도 메일·로그인 설정은 건드리지 않아요).
+2. **Authentication → Sign In / Providers**에서 **Allow anonymous sign-ins**를 켜요.
+3. SQL Editor에서 `supabase/migrations`의 SQL 두 개를 이름 순서대로 실행해요(Supabase CLI를 쓰면 `supabase db push`).
 4. `.env.example`을 `.env.local`로 복사하고, Project Settings → API의 URL과 anon(publishable) 키를 넣은 다음 다시 빌드해요.
 
 동작 방식
 
+- 기기마다 익명 계정이 생기고(처음 연동할 때), 모찌를 함께 키우는 기기들은 하나의 "household"에 들어가요. 세이브는 household에 하나 있어요.
 - 저장은 지금처럼 로컬 `save.json`에 먼저 하고, 1.5초 뒤 클라우드에 올려요. 인터넷이 끊겨도 로컬 저장은 계속되고, 연결되면 다시 올려요.
 - 클라우드 세이브에는 `revision`(버전 번호)이 있어요. 마지막으로 본 버전보다 그사이 다른 기기가 저장했으면 덮어쓰지 않고 그 기기의 모찌를 가져와요.
 - 다른 기기의 저장은 Realtime으로 바로 받아요.
-- 이 기기에서 처음 로그인하면 클라우드에 있는 모찌를 데려와요(새로 설치한 앱의 알이 원래 모찌를 덮어쓰지 않도록).
+- 코드를 입력한 기기는 자기 모찌 대신 함께 키우던 모찌를 데려와요.
+- **연동 해제**를 하면 그 기기는 지금 모찌를 그대로 들고 혼자 키워요. 마지막 기기가 해제하면 클라우드 세이브도 지워져요.
+- 익명 계정은 앱 데이터에 저장돼요. 한 기기에서 앱 데이터를 지우면 그 기기는 다른 기기에서 코드를 다시 받아 이어야 해요.
 - 두 기기를 동시에 켜 두고 거의 같은 순간에 돌보면 한쪽 행동이 사라질 수 있어요. 한 번에 한 기기에서 돌보는 게 좋아요.
-- Supabase 기본 메일 발송은 시간당 횟수 제한이 있어요. 실제로 배포한다면 SMTP를 따로 연결하세요.
 
 ## 배포 (GitHub Releases)
 
@@ -87,10 +95,10 @@ src/
     renderer.ts     48×48 LCD 화면 그리기 (방, 펫, 똥, 효과)
     dialogue.ts     말풍선 대사
   store/gameStore.ts  버튼 입력·미니게임·저장을 묶는 zustand 스토어
-  store/syncStore.ts  기기 연동: 로그인, 클라우드 업로드·충돌 처리·실시간 수신
+  store/syncStore.ts  기기 연동: 연동 코드, 클라우드 업로드·충돌 처리·실시간 수신
   components/       기기 외형(SVG), 화면, 상태창, 기기 연동 시트
   lib/              Tauri 호출(세이브), Supabase(cloud.ts), 효과음
-supabase/migrations/  pet_saves 테이블·RLS·push_pet_save 함수
+supabase/migrations/  household·연동 코드·세이브 테이블, RLS, 연동·저장 함수
 src-tauri/
   src/lib.rs        창·플러그인 설정, 세이브 명령
   src/save.rs       save.json 읽기/쓰기 (임시 파일 → rename)

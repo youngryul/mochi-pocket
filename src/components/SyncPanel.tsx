@@ -1,9 +1,10 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
+import { formatCode } from "@/lib/cloud";
 import { useSync, type SyncStatus } from "@/store/syncStore";
 
 const STATUS_TEXT: Record<SyncStatus, string> = {
   off: "연동 꺼짐",
-  signedOut: "로그인 전",
+  unlinked: "연동 전",
   connecting: "연결하는 중…",
   syncing: "저장하는 중…",
   synced: "연동됨",
@@ -19,19 +20,43 @@ function timeAgo(t: number | null): string {
   return new Date(t).toLocaleString();
 }
 
-/** "기기 연동" sheet over the device: sign in by email code, then show sync status. */
+/** Re-render every second (for the code countdown and "n초 전"). */
+function useClock() {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+  return now;
+}
+
+function CodeBox({ text, expiresAt, now }: { text: string; expiresAt: number; now: number }) {
+  const left = Math.max(0, Math.round((expiresAt - now) / 1000));
+  if (left === 0) return <p className="sync-note">코드가 만료됐어요. 새로 만들어 주세요.</p>;
+  return (
+    <div className="sync-code">
+      <b>{formatCode(text)}</b>
+      <small>
+        다른 기기에서 입력해 주세요 · {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}
+      </small>
+    </div>
+  );
+}
+
+/** "기기 연동" sheet over the device: share this pet with a code, or join another device's pet. */
 export function SyncPanel() {
   const s = useSync();
-  const [email, setEmail] = useState("");
-  const [code, setCode] = useState("");
+  const now = useClock();
+  const [entering, setEntering] = useState(false);
+  const [input, setInput] = useState("");
 
-  const submitEmail = (e: FormEvent) => {
+  const submitCode = async (e: FormEvent) => {
     e.preventDefault();
-    if (email.includes("@")) void s.requestCode(email);
-  };
-  const submitCode = (e: FormEvent) => {
-    e.preventDefault();
-    if (code.trim().length >= 6) void s.confirmCode(code);
+    if (input.replace(/[^A-Za-z0-9]/g, "").length < 8) return;
+    if (await s.join(input)) {
+      setEntering(false);
+      setInput("");
+    }
   };
 
   let body;
@@ -43,75 +68,78 @@ export function SyncPanel() {
         <code>.env.local</code>에 주소와 키를 넣고 다시 빌드해 주세요.
       </p>
     );
-  } else if (s.email) {
+  } else if (entering) {
+    body = (
+      <form onSubmit={submitCode}>
+        <p>다른 기기에서 만든 연동 코드를 입력해 주세요.</p>
+        <input
+          autoFocus
+          className="code-input"
+          autoComplete="off"
+          spellCheck={false}
+          maxLength={9}
+          placeholder="ABCD-EFGH"
+          value={input}
+          onChange={(e) => setInput(formatCode(e.target.value))}
+        />
+        <p className="sync-note">이 기기의 모찌 대신 그 기기의 모찌를 함께 키우게 돼요.</p>
+        <div className="sync-actions">
+          <button type="submit" disabled={s.busy || input.replace(/-/g, "").length < 8}>
+            {s.busy ? "연결하는 중…" : "연결"}
+          </button>
+          <button type="button" className="ghost" disabled={s.busy} onClick={() => setEntering(false)}>
+            취소
+          </button>
+        </div>
+      </form>
+    );
+  } else if (!s.linked) {
     body = (
       <>
-        <div className="sync-row">
-          <span>계정</span>
-          <b title={s.email}>{s.email}</b>
+        <p>연동 코드로 다른 기기와 모찌를 함께 키울 수 있어요. 로그인은 필요 없어요.</p>
+        {s.code && <CodeBox text={s.code.text} expiresAt={s.code.expiresAt} now={now} />}
+        <div className="sync-actions">
+          <button type="button" disabled={s.busy} onClick={() => void s.makeCode()}>
+            {s.busy ? "만드는 중…" : "연동 코드 만들기"}
+          </button>
+          <button type="button" className="ghost" disabled={s.busy} onClick={() => setEntering(true)}>
+            코드 입력하기
+          </button>
         </div>
+      </>
+    );
+  } else {
+    body = (
+      <>
         <div className="sync-row">
           <span>상태</span>
           <b className={`sync-dot ${s.status}`}>{STATUS_TEXT[s.status]}</b>
         </div>
         <div className="sync-row">
+          <span>함께하는 기기</span>
+          <b>{s.members ? `${s.members}대` : "-"}</b>
+        </div>
+        <div className="sync-row">
           <span>마지막 저장</span>
           <b>{timeAgo(s.lastSyncedAt)}</b>
         </div>
-        <p className="sync-note">같은 이메일로 로그인한 기기끼리 모찌를 함께 키워요. 한 번에 한 기기에서 돌봐 주세요.</p>
+        {s.code ? (
+          <CodeBox text={s.code.text} expiresAt={s.code.expiresAt} now={now} />
+        ) : (
+          <p className="sync-note">기기를 더 이으려면 연동 코드를 만들어 그 기기에서 입력하세요.</p>
+        )}
         <div className="sync-actions">
-          <button type="button" disabled={s.busy} onClick={() => void s.syncNow()}>
+          <button type="button" disabled={s.busy} onClick={() => void s.makeCode()}>
+            연동 코드 만들기
+          </button>
+          <button type="button" className="ghost" disabled={s.busy} onClick={() => void s.syncNow()}>
             지금 동기화
           </button>
-          <button type="button" className="ghost" disabled={s.busy} onClick={() => void s.logout()}>
-            로그아웃
+          <button type="button" className="ghost" disabled={s.busy} onClick={() => void s.unlink()}>
+            연동 해제
           </button>
         </div>
       </>
-    );
-  } else if (s.codeSentTo) {
-    body = (
-      <form onSubmit={submitCode}>
-        <p>
-          <b>{s.codeSentTo}</b>로 보낸 인증 코드를 입력해 주세요.
-        </p>
-        <input
-          autoFocus
-          inputMode="numeric"
-          autoComplete="one-time-code"
-          maxLength={10}
-          placeholder="123456"
-          value={code}
-          onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
-        />
-        <div className="sync-actions">
-          <button type="submit" disabled={s.busy || code.length < 6}>
-            확인
-          </button>
-          <button type="button" className="ghost" disabled={s.busy} onClick={s.cancelCode}>
-            이메일 다시 입력
-          </button>
-        </div>
-      </form>
-    );
-  } else {
-    body = (
-      <form onSubmit={submitEmail}>
-        <p>이메일로 로그인하면 다른 기기에서도 같은 모찌를 키울 수 있어요.</p>
-        <input
-          autoFocus
-          type="email"
-          autoComplete="email"
-          placeholder="you@example.com"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-        />
-        <div className="sync-actions">
-          <button type="submit" disabled={s.busy || !email.includes("@")}>
-            {s.busy ? "보내는 중…" : "인증 코드 받기"}
-          </button>
-        </div>
-      </form>
     );
   }
 
