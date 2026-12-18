@@ -6,6 +6,7 @@
 
 mod save;
 mod tray;
+mod updater;
 
 use tauri::Manager;
 use tauri_plugin_window_state::StateFlags;
@@ -36,6 +37,7 @@ pub fn run() {
                 .with_state_flags(StateFlags::POSITION | StateFlags::VISIBLE)
                 .build(),
         )
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![load_save, write_save, set_tray_sound])
         .setup(|app| {
             // A desktop pet should not take a Dock slot; it lives in the menu bar tray.
@@ -48,6 +50,8 @@ pub fn run() {
             if let Some(win) = app.get_webview_window("main") {
                 let _ = win.set_always_on_top(true);
             }
+
+            updater::spawn(app.handle().clone());
             Ok(())
         })
         .run(tauri::generate_context!())

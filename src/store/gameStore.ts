@@ -91,7 +91,14 @@ interface GameStore {
 
 const say = (text: string, ms = 3600) => ({ bubble: { text, until: Date.now() + ms } });
 
-const nextChatterAt = (now: number) => now + 45_000 + Math.random() * 60_000;
+/** Speech for the updater's `tray://action` events (`update:<what>`, sent from src-tauri/src/updater.rs). */
+const UPDATE_MESSAGES: Record<string, string> = {
+  latest: "지금이 최신 버전이에요!",
+  downloading: "새 버전을 받는 중이에요…",
+  error: "업데이트를 확인하지 못했어요. 인터넷 연결을 봐 주세요",
+};
+
+const nextChatterAt =(now: number) => now + 45_000 + Math.random() * 60_000;
 
 type SaveListener = (pet: PetState) => void;
 const saveListeners = new Set<SaveListener>();
@@ -416,6 +423,17 @@ export const useGame = create<GameStore>((set, get) => {
         setSoundEnabled(sound);
         set({ settings: { ...get().settings, sound } });
         return scheduleSave(get, 0);
+      }
+      if (action.startsWith("update:")) {
+        const what = action.slice(7);
+        // About to install and restart: write the save now instead of after the usual debounce.
+        if (what === "installing") {
+          set(say("새 버전으로 바꿀게요! 잠깐만요", 10_000));
+          return scheduleSave(get, 0);
+        }
+        const text = UPDATE_MESSAGES[what];
+        if (text) set(say(text));
+        return;
       }
       if (action.startsWith("size:")) get().setSize(action.slice(5) as Size);
     },

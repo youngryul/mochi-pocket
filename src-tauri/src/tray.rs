@@ -39,6 +39,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<TrayHandles> {
     )?;
     let sync = MenuItem::with_id(app, "sync", "기기 연동…", true, None::<&str>)?;
     let help = MenuItem::with_id(app, "help", "사용법 보기", true, None::<&str>)?;
+    let update = MenuItem::with_id(app, "update", "업데이트 확인", true, None::<&str>)?;
     let reset = MenuItem::with_id(app, "reset", "새 알로 다시 시작…", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Mochi Pocket 종료", true, None::<&str>)?;
     let sep = || PredefinedMenuItem::separator(app);
@@ -55,6 +56,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<TrayHandles> {
             &sep()?,
             &sync,
             &help,
+            &update,
             &reset,
             &sep()?,
             &quit,
@@ -90,6 +92,10 @@ pub fn build(app: &AppHandle) -> tauri::Result<TrayHandles> {
             id if id.starts_with("size:") => {
                 show_main(app);
                 let _ = app.emit("tray://action", id);
+            }
+            "update" => {
+                show_main(app);
+                crate::updater::check_now(app);
             }
             "quit" => app.exit(0),
             _ => {}

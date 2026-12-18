@@ -85,6 +85,15 @@ Supabase 설정이 없으면 지금처럼 이 기기에만 저장돼요.
 - 기기 연동을 켠 채로 빌드하려면 레포 Settings → Secrets and variables → Actions에 `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`를 넣어요. 없으면 이 기기에만 저장하는 앱으로 빌드돼요.
 - 코드 서명은 하지 않아서 처음 실행할 때 Windows SmartScreen이나 macOS Gatekeeper 경고가 떠요.
 
+### 자동 업데이트
+
+앱은 켜고 20초 뒤, 그리고 6시간마다 최신 **공개된(Publish)** 릴리스의 `latest.json`을 확인해요. 새 버전이 있으면 뒤에서 받아 두고, 세이브를 저장한 다음 설치하고 다시 켜져요. 메뉴 막대의 **업데이트 확인**으로 바로 확인할 수도 있어요. 초안 릴리스는 `releases/latest`에 잡히지 않으니 Publish 해야 업데이트가 퍼져요.
+
+- 업데이트 파일은 서명돼 있어야 받아들여요. 공개 키는 `src-tauri/tauri.conf.json`의 `plugins.updater.pubkey`에 있고, 개인 키는 레포에 넣지 않아요.
+- 레포 Secrets에 `TAURI_SIGNING_PRIVATE_KEY`(개인 키 파일 내용)와 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`를 넣어야 워크플로가 서명된 업데이트 파일과 `latest.json`을 만들어요.
+- 개인 키를 잃어버리면 이미 설치된 앱에 업데이트를 보낼 수 없어요(새 키로 만든 버전을 다시 설치해야 해요). 따로 백업해 두세요.
+- 개발 빌드(`tauri dev`)에서는 자동 확인을 하지 않아요.
+
 ## 구조
 
 ```
@@ -103,6 +112,7 @@ src-tauri/
   src/lib.rs        창·플러그인 설정, 세이브 명령
   src/save.rs       save.json 읽기/쓰기 (임시 파일 → rename)
   src/tray.rs       메뉴 막대 메뉴
+  src/updater.rs    자동 업데이트 (GitHub Releases의 latest.json)
 scripts/            아이콘 생성 스크립트
 ```
 
