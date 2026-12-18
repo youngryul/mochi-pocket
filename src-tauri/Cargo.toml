@@ -1,6 +1,6 @@
 [package]
 name = "mochi-pocket"
-version = "0.1.1"
+version = "0.1.2"
 description = "A tiny virtual pet that lives on your desktop"
 authors = ["youngryul"]
 edition = "2021"
